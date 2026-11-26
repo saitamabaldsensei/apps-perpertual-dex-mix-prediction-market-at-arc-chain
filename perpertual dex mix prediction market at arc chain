@@ -1,0 +1,180 @@
+
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+contract ArcPulse {
+
+    address public owner;
+
+    struct Market {
+        string name;
+        int256 price;
+        int256 sentiment;
+        bool active;
+    }
+
+    struct Position {
+        address trader;
+        uint256 marketId;
+        int256 entryPrice;
+        int256 virtualMargin;
+        bool isLong;
+        bool active;
+    }
+
+    struct Prediction {
+        address user;
+        uint256 marketId;
+        int256 predictedPrice;
+        bool settled;
+        bool correct;
+    }
+
+    mapping(uint256 => Market) public markets;
+    mapping(uint256 => Position) public positions;
+    mapping(uint256 => Prediction) public predictions;
+
+    uint256 public marketCount;
+    uint256 public positionCount;
+    uint256 public predictionCount;
+
+    mapping(address => uint256) public predictionScore;
+
+    modifier onlyOwner() {
+        require(msg.sender == owner, "Not owner");
+        _;
+    }
+
+    constructor() {
+        owner = msg.sender;
+    }
+
+    // Create market
+    function createMarket(
+        string memory _name,
+        int256 _price
+    ) external onlyOwner {
+        marketCount++;
+
+        markets[marketCount] = Market(
+            _name,
+            _price,
+            0,
+            true
+        );
+    }
+
+    // Update market analytics
+    function updateMarket(
+        uint256 _id,
+        int256 _price,
+        int256 _sentiment
+    ) external onlyOwner {
+        require(markets[_id].active, "Market inactive");
+
+        markets[_id].price = _price;
+        markets[_id].sentiment = _sentiment;
+    }
+
+    // Open virtual perpetual position
+    function openPosition(
+        uint256 _marketId,
+        int256 _virtualMargin,
+        bool _isLong
+    ) external {
+        require(markets[_marketId].active, "Invalid market");
+        require(_virtualMargin > 0, "Invalid margin");
+
+        positionCount++;
+
+        positions[positionCount] = Position(
+            msg.sender,
+            _marketId,
+            markets[_marketId].price,
+            _virtualMargin,
+            _isLong,
+            true
+        );
+    }
+
+    // Calculate virtual PnL
+    function calculatePnL(
+        uint256 _positionId
+    ) public view returns (int256) {
+
+        Position memory p = positions[_positionId];
+
+        require(p.active, "Position inactive");
+
+        int256 currentPrice = markets[p.marketId].price;
+
+        int256 difference = currentPrice - p.entryPrice;
+
+        if (!p.isLong) {
+            difference = -difference;
+        }
+
+        return (p.virtualMargin * difference) / p.entryPrice;
+    }
+
+    // Close virtual position
+    function closePosition(
+        uint256 _positionId
+    ) external returns (int256) {
+
+        Position storage p = positions[_positionId];
+
+        require(p.trader == msg.sender, "Not your position");
+        require(p.active, "Already closed");
+
+        int256 pnl = calculatePnL(_positionId);
+
+        p.active = false;
+
+        return pnl;
+    }
+
+    // Submit price prediction
+    function submitPrediction(
+        uint256 _marketId,
+        int256 _predictedPrice
+    ) external {
+        require(markets[_marketId].active, "Invalid market");
+
+        predictionCount++;
+
+        predictions[predictionCount] = Prediction(
+            msg.sender,
+            _marketId,
+            _predictedPrice,
+            false,
+            false
+        );
+    }
+
+    // Settle prediction
+    function settlePrediction(
+        uint256 _predictionId
+    ) external onlyOwner {
+
+        Prediction storage p = predictions[_predictionId];
+
+        require(!p.settled, "Already settled");
+
+        int256 actualPrice = markets[p.marketId].price;
+
+        p.correct = p.predictedPrice == actualPrice;
+        p.settled = true;
+
+        if (p.correct) {
+            predictionScore[p.user] += 1;
+        }
+    }
+
+    // User prediction leaderboard score
+    function getScore(
+        address _user
+    ) external view returns (uint256) {
+        return predictionScore[_user];
+    }
+}
